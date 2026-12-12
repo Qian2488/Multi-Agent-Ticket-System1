@@ -1,0 +1,6 @@
+# 生产/演示页面隐藏 Streamlit 开发工具栏（Deploy、开发者菜单）
+# 顾客端、坐席台、后台共用；如需本地开发调试，可用 --client.toolbarMode developer 覆盖。
+[client]
+toolbarMode = "minimal"
+# 浏览器不展示异常堆栈/绝对路径；内部原因只进服务端日志（管理员 debug 除外）。
+showErrorDetails = "none"

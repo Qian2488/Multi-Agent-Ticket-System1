@@ -1,0 +1,43 @@
+# FastAPI 对话服务配置
+#
+# 加载时机：进程内首次 import utils.config_hanlder 时读取一次并常驻，
+#           api/settings.py 用 @lru_cache(maxsize=1) 组装成不可变对象。
+# 环境变量在“加载时求值”，改值需重启服务（不支持热更新）：
+#   CS_API_HOST             覆盖 server.host
+#   CS_API_PORT             覆盖 server.port
+#   CS_API_WORKERS          覆盖 server.workers
+#   CS_API_RPM              覆盖 rate_limit.rpm
+#   CS_SESSION_TTL_HOURS    覆盖 session.ttl_hours
+#   CS_API_BASE_URL         前端调用地址（utils/api_client.py 读取，不在本文件）
+#   CS_API_DOCS             1=开放 /docs 与 /openapi.json；默认 0 关闭（均返回 404）
+#   CS_API_RATE_LIMIT_REDIS_URL  workers>1 时必填（共享限流），否则拒绝启动
+#   CS_LOGIN_THROTTLE_REDIS_URL 登录限速 Redis（可选，复用同一实例即可）
+
+server:
+  host: 127.0.0.1
+  port: 8000
+  # >1 时必须配置 CS_API_RATE_LIMIT_REDIS_URL；否则 api/main.py 在校验阶段
+  # 直接拒绝启动，避免每个 worker 各限一份把真实上限放大到 rpm × workers。
+  workers: 1
+
+# 鉴权方式：复用 user_sessions 的 32 位十六进制会话短码（与 Streamlit 登录态同一张表）
+auth:
+  scheme: session_token
+
+session:
+  ttl_hours: 24            # 业务会话默认有效期，每轮对话滑动续期
+  max_ttl_hours: 168       # 创建会话时允许申请的上限（7 天）
+  history_limit: 20        # 未显式传 history 时，从数据库回捞的最近消息条数
+  auto_create: true        # 传入不存在的 session_id 时自动登记，归属首个调用者
+
+rate_limit:
+  rpm: 60                  # 单用户每分钟请求上限（进程内滑动窗口）
+
+orchestration:
+  timeout_s: 180           # 单轮编排超时；超时只结束 HTTP 等待，图内工具可能仍在执行
+
+health:
+  cache_seconds: 5         # /api/health 汇总结果的快照缓存时长
+
+metrics:
+  window: 1000             # 单接口耗时采样窗口长度（用于分位数）

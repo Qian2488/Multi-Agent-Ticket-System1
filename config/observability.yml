@@ -1,0 +1,22 @@
+# 可观测性配置：LangSmith 全链路 trace
+#
+# 启用方式：配置用户级环境变量后重启终端/IDE
+#   setx LANGSMITH_API_KEY "lsv2_..."      # 之后新开的终端生效
+#   $env:LANGSMITH_API_KEY="lsv2_..."      # 只对当前 PowerShell 会话生效
+# key 不写进本文件、不进仓库、不进日志。
+#
+# 生效范围：只有经 api/main.py 启动的对话服务进程会初始化 tracing；
+# 批量评测脚本不 init，避免把 LangSmith 免费额度打满。
+# 需要给单次评测临时开 trace 时，在脚本开头调用 utils.tracing.init_langsmith_tracing() 即可。
+#
+# 环境变量覆盖（优先级高于本文件）：
+#   LANGSMITH_TRACING=true|false      覆盖 langsmith.enabled
+#   LANGSMITH_PROJECT=xxx             覆盖 langsmith.project
+#   LANGSMITH_ENDPOINT=https://...    覆盖 langsmith.endpoint（自托管场景）
+
+langsmith:
+  enabled: true
+  project: cs-agent-dev
+  endpoint: https://api.smith.langchain.com
+  # key 只从环境变量读取；这里只声明变量名，方便以后换名（如公司统一注入）
+  api_key_env: LANGSMITH_API_KEY

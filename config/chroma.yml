@@ -1,0 +1,26 @@
+collection_name: agent
+# 离线检索探针实测：金标片段排名 3–11、距离 1.00–1.30，
+# k=3 + max_distance=1.0 双重截断导致 RAG-02/12/13/15/18 可答题被误转人工（P1）
+k: 5
+persist_directory: chroma_db
+data_path: data
+md5_hex_story: md5.text
+allow_knowledge_file_type: [".txt",".pdf",".md",".docx"]
+
+chunk_size: 200
+chunk_overlap: 20
+separators: ["\n\n","\n",".","?","!","。","！",""," ","？"]
+
+split_mode: "dynamic"   #dynamic=动态切分，fixed=固定长度切分
+min_chunk_size: 100     #动态切分下限（软约束）
+max_chunk_size: 500     #动态切分上限（硬约束）
+
+dedupe_threshold: 0.9
+fetch_k: 20
+lambda_mult: 0.6
+#Chroma 为 l2 空间，实测 text-embedding-v4：相关查询 top-1 距离 0.45~0.95，无关查询约 1.35
+#2026-12-06 实测：相关金标片段（非 top-1）距离可达 1.00~1.05（RAG-12 改写 1.0001、
+#RAG-13 1.0495、RAG-18 1.0149），1.0 阈值把它们滤掉；放宽到 1.15 仍低于无关查询 1.35
+max_distance: 1.15
+#relevance = 1 - distance/√2，0.3 对应 distance 约 1.0
+score_threshold: 0.3

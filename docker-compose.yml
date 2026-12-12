@@ -1,0 +1,244 @@
+# 企业级多智能体客服与工单自动化平台 · 最小可部署栈
+#
+# 一条命令起全栈（首次会构建镜像并初始化 MySQL + 演示数据）：
+#   cp .env.example .env        # Windows: copy .env.example .env
+#   docker compose up -d --build
+#
+# 默认只把端口绑到 127.0.0.1，生产必须经反向代理 + TLS + 来源限制，见 docs/DEPLOY.md。
+#
+# 可选组件：
+#   Redis（确认令牌）：docker compose --profile redis up -d，并在 .env 设置
+#                      CONFIRM_TOKEN_REDIS_URL=redis://redis:6379/0
+#   8090 决策模型：项目外依赖，不纳入本栈；未启动时路由自动下沉到 LLM，
+#                  /api/health 中 decision_model 显示 degraded，不影响服务可用。
+
+x-app-env: &app-env
+  TZ: ${TZ:-Asia/Shanghai}
+  # ---- MySQL：容器内走服务名 mysql；本机脚本仍用 config/mysql.yml ----
+  CS_MYSQL_HOST: ${CS_MYSQL_HOST:-mysql}
+  CS_MYSQL_PORT: ${CS_MYSQL_PORT:-3306}
+  CS_MYSQL_DATABASE: ${CS_MYSQL_DATABASE:-agent_cs_shop}
+  CS_MYSQL_USER: ${CS_MYSQL_USER:-cs_app}
+  CS_MYSQL_PASSWORD: ${CS_MYSQL_PASSWORD:?请在 .env 设置 CS_MYSQL_PASSWORD}
+  # ---- 模型密钥（不进镜像；.env 注入）----
+  DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+  TENCENT_API_KEY: ${TENCENT_API_KEY:-}
+  # ---- 演示/坐席登录口令：必须由 .env 显式注入，缺失即拒绝启动 ----
+  CS_DEMO_PASSWORD: ${CS_DEMO_PASSWORD:?请在 .env 设置 CS_DEMO_PASSWORD}
+  CS_AGENT_PASSWORD: ${CS_AGENT_PASSWORD:?请在 .env 设置 CS_AGENT_PASSWORD}
+  CS_SUPERVISOR_PASSWORD: ${CS_SUPERVISOR_PASSWORD:?请在 .env 设置 CS_SUPERVISOR_PASSWORD}
+  CS_ADMIN_PASSWORD: ${CS_ADMIN_PASSWORD:?请在 .env 设置 CS_ADMIN_PASSWORD}
+  # ---- 运行期可调参数（默认值与 config/api.yml、config/auth.yml、logger 一致）----
+  CS_API_RPM: ${CS_API_RPM:-60}
+  CS_SESSION_TTL_HOURS: ${CS_SESSION_TTL_HOURS:-12}
+  LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-14}
+  # 启动日志清理默认关闭；仅显式设为 1/true/yes/on 才清理过期 *.log
+  CS_LOG_PRUNE_ON_STARTUP: ${CS_LOG_PRUNE_ON_STARTUP:-0}
+  # ---- 安全加固（默认 fail-closed，按需在 .env 显式打开）----
+  # 1=开放 /docs 与 /openapi.json；默认 0 关闭（404）
+  CS_API_DOCS: ${CS_API_DOCS:-0}
+  # CS_API_WORKERS>1 时必填的共享限流 Redis；单 worker 可留空
+  CS_API_RATE_LIMIT_REDIS_URL: ${CS_API_RATE_LIMIT_REDIS_URL:-}
+  # 登录限速 Redis（可选）；不配置时进程内退避
+  CS_LOGIN_THROTTLE_REDIS_URL: ${CS_LOGIN_THROTTLE_REDIS_URL:-}
+  # 网络 MCP Bearer 令牌；未设置时 MCP 进程拒绝启动
+  CS_MCP_AUTH_TOKEN: ${CS_MCP_AUTH_TOKEN:-}
+  # ---- 可选链路 ----
+  ROUTING_DECISION_BASE_URL: ${ROUTING_DECISION_BASE_URL:-http://host.docker.internal:8090}
+  CONFIRM_TOKEN_REDIS_URL: ${CONFIRM_TOKEN_REDIS_URL:-}
+  LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+  LANGSMITH_TRACING: ${LANGSMITH_TRACING:-}
+  LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}
+
+x-app-service: &app-service
+  build:
+    context: .
+    dockerfile: Dockerfile
+    # 构建标识：默认值与 Dockerfile 一致，未设置环境变量时也能安全构建；
+    # PowerShell 打戳示例见 docs/DEPLOY.md「构建标识」。
+    args:
+      CS_VERSION: ${CS_VERSION:-dev}
+      CS_BUILD_SHA: ${CS_BUILD_SHA:-unknown}
+      CS_BUILD_TIME: "${CS_BUILD_TIME:-}"
+    labels:
+      org.opencontainers.image.version: ${CS_VERSION:-dev}
+      org.opencontainers.image.revision: ${CS_BUILD_SHA:-unknown}
+      org.opencontainers.image.created: "${CS_BUILD_TIME:-}"
+  restart: unless-stopped
+  # 让 Linux 上的容器也能用 host.docker.internal 访问宿主机 8090 决策模型
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  environment:
+    <<: *app-env
+
+services:
+  # ---------------------------------------------------------------- MySQL 8
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${CS_MYSQL_DATABASE:-agent_cs_shop}
+      MYSQL_USER: ${CS_MYSQL_USER:-cs_app}
+      MYSQL_PASSWORD: ${CS_MYSQL_PASSWORD:?请在 .env 设置 CS_MYSQL_PASSWORD}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      # 只绑本机：需要远程访问请走 SSH 隧道/跳板机，不要直接暴露 3306
+      - "127.0.0.1:${CS_MYSQL_HOST_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # 仅数据目录为空（首次初始化）时执行；顺序由文件名前缀保证：
+      # 00 商城侧表 -> 01 演示用户/订单/物流 -> 02 客服侧表 -> 03 演示预约
+      - ./docker/mysql-init/00_schema_shop.sql:/docker-entrypoint-initdb.d/00_schema_shop.sql:ro
+      - ./docker/mysql-init/01_seed_demo.sql:/docker-entrypoint-initdb.d/01_seed_demo.sql:ro
+      - ./mysql/schema_agent_tables.sql:/docker-entrypoint-initdb.d/02_agent_tables.sql:ro
+      - ./docker/mysql-init/03_seed_appointments.sql:/docker-entrypoint-initdb.d/03_seed_appointments.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # ---------------------------------------------------------------- FastAPI 对话服务 8000
+  api:
+    <<: *app-service
+    # entrypoint 负责：等待 MySQL -> init_schema（幂等迁移）-> 按 CS_SEED_DEMO 补演示数据 -> exec
+    environment:
+      <<: *app-env
+      CS_CONTAINER_ROLE: api
+      CS_SEED_DEMO: ${CS_SEED_DEMO:-1}
+      CS_API_HOST: 0.0.0.0
+      CS_API_PORT: "8000"
+      CS_API_WORKERS: ${CS_API_WORKERS:-1}
+    ports:
+      - "127.0.0.1:${CS_API_PORT:-8000}:8000"
+    volumes:
+      # Chroma 持久化：首次创建空卷时从镜像内的 chroma_db 复制已构建向量库；
+      # 之后重建容器不丢索引。也可删卷后由离线脚本重建，见 docs/DEPLOY.md。
+      - chroma_data:/app/chroma_db
+      - app_logs:/app/logs
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health/live', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # ---------------------------------------------------------------- 用户端 Streamlit 8501
+  user-ui:
+    <<: *app-service
+    environment:
+      <<: *app-env
+      CS_CONTAINER_ROLE: ui
+      CS_API_BASE_URL: http://api:8000
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    ports:
+      - "127.0.0.1:${CS_USER_UI_PORT:-8501}:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------- 人工坐席台 8502
+  service-ui:
+    <<: *app-service
+    environment:
+      <<: *app-env
+      CS_CONTAINER_ROLE: ui
+      CS_API_BASE_URL: http://api:8000
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - service_app.py
+      - --server.address=0.0.0.0
+      - --server.port=8502
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    ports:
+      - "127.0.0.1:${CS_SERVICE_UI_PORT:-8502}:8502"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8502/_stcore/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------- 后台管理 8503
+  backstage-ui:
+    <<: *app-service
+    environment:
+      <<: *app-env
+      CS_CONTAINER_ROLE: ui
+      CS_API_BASE_URL: http://api:8000
+    command:
+      - python
+      - -m
+      - streamlit
+      - run
+      - back_stage_app.py
+      - --server.address=0.0.0.0
+      - --server.port=8503
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    ports:
+      - "127.0.0.1:${CS_BACKSTAGE_UI_PORT:-8503}:8503"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8503/_stcore/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ---------------------------------------------------------------- 可选 Redis（默认不启动）
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${CS_REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  mysql_data:
+  chroma_data:
+  redis_data:
+  app_logs:

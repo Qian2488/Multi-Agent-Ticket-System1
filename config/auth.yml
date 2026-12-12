@@ -1,0 +1,44 @@
+# 统一身份源：用户端（8501）与人工坐席台（8502）共用；后台管理（8503）也只读这一份。
+#
+# 安全约定
+# 1. 口令只从环境变量读取；password_env 指向变量名。
+# 2. 本文件不保存任何默认/演示口令。缺失或为空的环境变量一律按空口令处理，
+#    登录直接失败（fail closed），不会回退到其他值。
+# 3. 本机演示或离线回归请显式设置：
+#      CS_DEMO_PASSWORD / CS_AGENT_PASSWORD /
+#      CS_SUPERVISOR_PASSWORD / CS_ADMIN_PASSWORD
+#    参考 .env.example；生产必须由密钥管理系统注入强口令。
+# 4. data_user 是业务用户绑定：first = 取 user 表首个真实用户主键，
+#    也可以直接写数值主键。身份以 user_id 为准，URL 不允许携带它。
+# 5. 角色（role）与启用状态会被 agents 表覆盖：后台「权限管理」改完后立即生效；
+#    表不存在时回退到这里配置的值。
+
+accounts:
+  - account: demo
+    role: customer
+    display_name: 演示用户
+    data_user: first
+    password_env: CS_DEMO_PASSWORD
+
+  - account: agent1
+    role: agent
+    display_name: 坐席 A1001
+    agent_id: A1001
+    password_env: CS_AGENT_PASSWORD
+
+  # 主管：只能看全量数据与转派，不能改角色/启停账号（这些只有 admin 能做）
+  - account: supervisor1
+    role: supervisor
+    display_name: 主管 A0001
+    agent_id: A0001
+    password_env: CS_SUPERVISOR_PASSWORD
+
+  - account: admin
+    role: admin
+    display_name: 主管 A0000
+    agent_id: A0000
+    password_env: CS_ADMIN_PASSWORD
+
+session:
+  # 服务端会话有效期（小时），过期后必须重新登录
+  ttl_hours: 12

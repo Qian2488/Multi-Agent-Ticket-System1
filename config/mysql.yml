@@ -1,0 +1,25 @@
+# MySQL 连接配置（不含任何口令）。
+# 安全约定：
+#   1. 本文件只保留非敏感的连接目标；password 永远留空，禁止提交真实/默认口令。
+#   2. 生产与 Docker 部署通过环境变量注入：
+#        CS_MYSQL_HOST / CS_MYSQL_PORT / CS_MYSQL_USER / CS_MYSQL_PASSWORD
+#        CS_MYSQL_DATABASE
+#   3. 本机演示：在 .env（已 gitignore）或当前 shell 中显式设置 CS_MYSQL_PASSWORD；
+#      未设置且 allow_empty_password=false 时，mysql_connector.url 直接抛 RuntimeError，
+#      不会回退空口令连库（fail-closed，便于尽早发现配置缺失）。
+#   4. 仅当本机 MySQL 明确使用空口令时，才把 allow_empty_password 改为 true。
+host: 127.0.0.1
+port: 3306
+user: cs_app
+password: ""
+allow_empty_password: false  # 空口令必须显式放行；默认拒绝
+database: "agent_cs_shop"
+charset: utf8mb4
+
+connect_timeout: 10  # 建立连接超时（秒）
+pool_size: 5         # 常驻连接数
+max_overflow: 10     # 峰值可临时超出的连接数
+pool_recycle: 3600   # 连接收回时间（秒）
+echo: false          # true 会把每条 SQL 打到日志，排查问题时可临时打开
+sql_log: false       # 生产默认关闭；排查时临时打开也只记录 SQL 指纹与耗时
+slow_query_ms: 500

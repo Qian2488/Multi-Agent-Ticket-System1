@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Runtime data / generated artifacts
+chroma_db/
+md5.text
+logs/
+*.log
+*.sqlite
+*.sqlite3
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+config/*.local.yml
+config/*.local.yaml
+config/secrets.yml
+
+# Local tooling / editor
+.vscode/
+.idea/
+.qoder-credits/
+.mimosa/
+.workbuddy/
+.langgraph_api/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Release packaging artifacts
+/dist/
+/release/
+*.zip
+*.tar
+*.tar.gz

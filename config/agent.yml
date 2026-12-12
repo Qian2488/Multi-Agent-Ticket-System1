@@ -1,0 +1,27 @@
+tool_whitelist: [query_order, query_logistics, reschedule_appointment, create_ticket,
+                 query_ticket, list_tickets, update_ticket_status, check_refund_eligibility,
+                 submit_refund, search_knowledge_base, escalate_to_human, get_current_time]
+tool_max_retry: 1
+confirm_token_ttl: 180
+refund_window_days: 7
+# 退款确认话术的权威值：不让模型自行编造方式/时效；实际到账以渠道为准
+refund_method: "原路退回"
+refund_eta: "1-3 个工作日"
+refund_eta_note: "以实际到账为准"
+kb_top_k_max: 10
+route_threshold: 0.6
+
+# ORDER_QUERY 子 Agent：react = create_agent + 官方中间件；legacy = 原确定性 slot_extraction 节点
+query_agent_engine: react
+query_agent_tools: [query_order, query_logistics]
+query_agent_recursion_limit: 8
+
+# 模型侧中间件参数（ModelRetryMiddleware / ModelCallLimitMiddleware）
+model_max_retry: 1
+model_run_call_limit: 6
+
+# Markdown/HTML 图片白名单（只写受信主机名，可带协议/端口，运行时取 hostname）。
+# 默认空：站内相对路径可渲染；外部域名与 localhost/127.0.0.1/::1 一律不自动加载。
+# 示例（按需取消注释并替换为真实受信图片域名）：
+# image_host_whitelist: [images.example.com]
+image_host_whitelist: []

@@ -1,0 +1,74 @@
+# 分层意图路由配置（规则 → 向量 → 决策模型 → 大模型）
+# mode=legacy 完全走现状（直接调大模型），便于一键回滚；layered 才启用新分层
+routing:
+  mode: layered
+  # 各层独立开关：关掉某层等价于该层永远未命中，直接下沉下一层
+  layers: {rule: true, vector: true, decision_model: true, llm: true}
+  max_reroute_rounds: 2
+  max_conflict_clarify: 1
+  # 出现这些标记说明可能是多意图，向量/决策层不抢答，交给大模型补全 secondary_intents
+  compound_markers: ["同时", "顺便", "另外", "还有", "然后", "再帮我", "以及", "并且", "对了"]
+
+rules:
+  path: config/rules/intent_rules.yml
+
+vector:
+  examples_path: data/intent_routing/examples.jsonl
+  collection_name: intent_examples
+  persist_directory: chroma_db
+  top_k: 5
+  # 以下阈值在 dev 集（200 题）上离线校准，选择口径为精确率 100% 下的最大覆盖。
+  hit_similarity: 0.45
+  margin: 0.11
+  # 次高分达到该值即认为"另一个意图同样可信"，复合标记存在时不直出
+  compound_hint_similarity: 0.45
+  examples_version: 2
+  calibrated_at: "2026-11-26 16:50"
+
+decision_model:
+  base_url: http://127.0.0.1:8090
+  endpoint: /v1/systemone
+  health_endpoint: /health
+  connect_timeout_ms: 500
+  # 2026-11-27 修复①：2500→4000。探针实测 AutoThink 尾延迟可达 3.1~6.2s，
+  # 2500ms 读超时会把正常慢调用误判为失败，3 连败触发熔断风暴（x3 评测熔断 118 次）
+  read_timeout_ms: 4000
+  health_timeout_ms: 2000
+  think_mode: auto
+  gate: 0.55
+  # 2026-11-27 修复①：512→256→128。A/B 探针 24 次×2 变体：尾延迟 max 6186→3109ms、
+  # mean 932→595ms，判定一致性持平（gold_agree 12/12）；think_mode=off 服务不支持。
+  # 预算探针 256/128/64×14 题×2 载荷×2 遍：128 时 max 3081→1697ms（mean -43%），
+  # 判定仅 1 处差异（bare Q39，本就 below_threshold 下沉，无实际影响）；64 再快但收益递减。
+  # 慢调用（3s+）返回的全是 below_threshold/none 下沉（判定被丢弃），压预算不伤命中质量
+  think_budget: 128
+  none_check: true
+  none_probability_max: 0.20
+  hit_confidence: 0.70
+  # CLARIFY / ESCALATE 属高风险决策，阈值更保守
+  hit_confidence_high_risk: 0.80
+  hit_margin: 0.10
+  max_state_chars: 1500
+  # 2026-11-27 修复①：3/60→4/30。读超时修复后真实故障应更少；上调容忍度 + 缩短冷却，
+  # 降低单次熔断风暴对评测/生产流量的波及面（原先 60s 冷却期内全部下沉 LLM）
+  circuit_breaker: {failure_threshold: 4, cooldown_seconds: 30}
+  # D4 测试开关（方案 v2 第 3.2 节）：true 时决策层照常运行并记录 decision_probe，
+  # 但最终答案一律由 LLM 给出；生产必须保持 false。
+  # 环境变量 ROUTING_DECISION_TEST_DOWNSHIFT=1/0 可单轮覆盖，且优先级更高。
+  test_downshift_all: false
+
+llm:
+  # 与大模型层同一口径；config/agent.yml 的 route_threshold 仍是 LLM 层与 handoff 展示阈值
+  threshold: 0.60
+
+conflict:
+  # 对用户只说业务说法，内部标签不出现在追问里
+  display_names:
+    KB_QA: 政策或商品咨询
+    ORDER_QUERY: 查询订单或物流
+    RESCHEDULE: 修改预约
+    REFUND: 申请退款
+    COMPLAINT: 投诉
+    CHITCHAT: 闲聊
+    CLARIFY: 补充信息
+    ESCALATE: 转人工

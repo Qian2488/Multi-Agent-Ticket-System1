@@ -1,0 +1,27 @@
+# 部署文件固定 LF：Windows 下 core.autocrlf=true 时避免 Dockerfile / compose / init SQL
+# 被 checkout 成 CRLF（Dockerfile 续行与 shell 脚本对 CRLF 敏感）。
+Dockerfile            text eol=lf
+docker-compose.yml    text eol=lf
+*.sql                 text eol=lf
+*.yml                 text eol=lf
+*.yaml                text eol=lf
+*.sh                  text eol=lf
+.env.example          text eol=lf
+docker/requirements.runtime.txt text eol=lf
+
+# 源码归档（git archive）不包含 CI 配置
+.github/              export-ignore
+
+# 二进制资源：避免 Git 做文本换行转换或 diff
+*.pdf                 binary
+*.png                 binary
+*.jpg                 binary
+*.jpeg                binary
+*.gif                 binary
+*.ico                 binary
+*.woff                binary
+*.woff2               binary
+*.xlsx                binary
+*.zip                 binary
+*.tar                 binary
+*.gz                  binary

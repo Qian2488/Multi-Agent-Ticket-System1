@@ -1,0 +1,43 @@
+chat_model: qwen-plus
+embedding_model: text-embedding-v4
+
+# 检索排序层：向量召回 → 语义重排（rerank）→ 失败走 BM25 降级 → 截断到 k 条
+# 代码位置：RAG/vector_store.py 的 search()，排序状态机在 RAG/rerank.py
+# 开关：enabled: true 为 2026-12-08 召回修复后的默认；CS_RAG_RERANK=0 可在同一进程内临时关闭（环境变量优先，便于 A/B）
+# 关闭（且 fallback.trigger_on_disabled=false）时：候选数与距离门按下面参数执行，
+# 不调用外部重排、不做 BM25 融合，顺序与改造前一致（纯向量 + max_distance + 截断 k）
+# 口径变更：2026-12-08 默认开启重排并新增 recall_max_distance（1.35）
+rerank:
+  enabled: true                         # 2026-12-08：默认开启，修复远距离金标召回；CS_RAG_RERANK=0 可关闭
+  provider: dashscope                    # 当前只实现 dashscope；local / llm 预留
+  model: qwen3.7-text-rerank             # 实测可用（qwen3-rerank 已 FreeTierOnly 不可用）；可选 gte-rerank-v2 / qwen3-vl-rerank
+  base_url: https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+  api_key_env: DASHSCOPE_API_KEY
+  candidate_multiplier: 4                # 候选数 = max(k * 该值, candidate_min)
+  candidate_min: 40                      # 20→40：给关键词/远距离分片进重排窗口的机会
+  max_candidates: 40                     # 24→40：送进重排的窗口上限（与 candidate_min 对齐）
+  distance_gate: post                    # post=重排后过滤（新口径）/ pre=候选前置过滤（改造前口径）
+  # 重排开启时的召回过门线：向量距离 1.15~1.35 的金标片段仍交给 Cross-Encoder 判定；
+  # 重排服务 403/超时/熔断时也按该窗口召回，再走 BM25 降级，而不是提前返回空。
+  # 重排关闭时仍按 chroma.yml 的 max_distance=1.15 硬过滤（保持旧口径）。
+  recall_max_distance: 1.35
+  # 重排开启时额外补一路 BM25 关键词候选（只补候选、不直接改答复口径）。
+  # 2026-12-08 实测：短事实问句「颜色材质可以空着吗」金标不在向量 top-40，
+  # 但 BM25 排名第 1；补 3 条后重排/降级路径都能拿到金标。置 0 即关闭该补充。
+  keyword_recall_top: 3
+  max_doc_chars: 1000                    # 单条候选送重排前截断（现有分片 100~500 字，通常不触发）
+  min_score: 0.50                        # 标定值（2026-12-07 v2 / qwen3.7-text-rerank / 96 题）：金标 0.258 与次低 0.828 的空档取中下沿，仅误杀 RAG-PRODUCT-09；换模型必须重标定
+                                         # 2026-12-07 拍板：接受 RAG-PRODUCT-09 误杀，维持 0.50（不放宽阈值、不改题集/分母/accept）
+  min_keep: 1                            # 达标条数低于该值→整体转降级，而不是返回空
+  top_n: null                            # 最终保留条数；null=沿用 chroma.yml 的 k
+  timeout_ms: 800                        # 单次重排超时，超时按失败降级；2026-12-07 拍板维持 800（冷启动 1062.7ms 实测未复现超时报错，最坏按失败降级到 BM25）
+  circuit_breaker: {failure_threshold: 3, cooldown_seconds: 60}
+  fallback:
+    mode: bm25                           # bm25=BM25+向量名次 RRF 融合 / vector_only=纯向量顺序
+    trigger_on_disabled: false           # 主动关闭时不跑降级通道，保住「关闭即回旧口径」；2026-12-07 拍板维持 false
+    k1: 1.5                              # Okapi BM25 参数
+    b: 0.75
+    rrf_k: 60                            # RRF 平滑常数
+    weight_vector: 1.0                   # 向量名次权重
+    weight_bm25: 1.0                     # BM25 名次权重
+    max_extra: 5                         # BM25 允许新增（向量候选之外）的片段上限

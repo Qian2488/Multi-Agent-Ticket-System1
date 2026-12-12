@@ -1,0 +1,44 @@
+# 模型配置
+#
+# provider 选择：dashscope 取顶层 chat_model；deepseek / zhipu / tencent 取各自配置段的 chat_model。
+# 未知 provider 会在 model_factory 中直接报错。密钥只从环境变量读取，不写入本文件。
+chat_provider: dashscope
+chat_model: qwen-plus
+embedding_model: text-embedding-v4
+# 降级模型：沿当前 provider，留空表示不启用 ModelFallbackMiddleware。
+# 切 provider 时必须同步：跨 provider 的模型名会被发到当前端点（如 deepseek-chat 打到智谱会 404）。
+fallback_chat_model: ""
+
+# 路由域（意图识别/冲突澄清）专用调用参数，只作用于 model_factory.routing_chat_model。
+# 关闭思考 + 限制输出 + 短超时，降低路由 LLM 层延迟。
+routing_chat: {enable_thinking: false, max_tokens: 300, timeout_s: 10}
+
+# 可选：本地 8090 决策模型通过 HTTP 调用，不在进程内加载。
+# 未启动或配置为空时，分层路由自动下沉到 LLM，不影响服务可用性。
+decision_model:
+  name: StartLux-Decision-v1.1-4B-AutoThink
+  quant: Q4_K_M
+  service_url: http://127.0.0.1:8090
+
+# DeepSeek 官方 OpenAI 兼容端点：provider=deepseek 时主链路、路由实例、判分模型都走这里。
+# 模型名只在此处定义，代码不硬编码；密钥值不进配置文件。
+deepseek:
+  chat_model: deepseek-flash
+  base_url: https://api.deepseek.com/v1
+  api_key_env: DEEPSEEK_API_KEY
+
+# 智谱开放平台 OpenAI 兼容端点（注意没有 /v1 后缀）。
+zhipu:
+  chat_model: glm-4.7-flash
+  base_url: https://open.bigmodel.cn/api/paas/v4
+  api_key_env: ZHIPU_API_KEY
+  # 可选旁路模型（付费档）；不能用作路由实例模型（路由会下发 thinking.type=disabled）。
+  alt_chat_model: glm-5.3-flash
+
+# 腾讯云大模型服务平台 TokenHub 的 OpenAI 兼容端点；base_url 必须带 /v1 后缀。
+tencent:
+  chat_model: hy4-flash
+  base_url: https://tokenhub.tencentmaas.com/v1
+  api_key_env: TENCENT_API_KEY
+  # 可选旁路模型（只写模型名，不写密钥）：
+  # alt_chat_model: hy4

@@ -1,0 +1,49 @@
+# 白名单式 .dockerignore：默认排除全部，只放行运行期/构建期必需内容。
+# 这样新增内部目录、日志、测试或本地配置时，不会意外进入镜像。
+**
+!agent/**
+!api/**
+!RAG/**
+!admin/**
+!config/**
+!data/**
+!docker/**
+!model/**
+!mysql/**
+!prompts/**
+!scripts/**
+!utils/**
+!.streamlit/**
+!app.py
+!service_app.py
+!back_stage_app.py
+!run.py
+!run_api.py
+!run_service.py
+!run_back_stage.py
+!requirements.txt
+!chroma_db/**
+
+# 本地环境与密钥：绝不进镜像
+**/.env
+**/.env.*
+**/secrets.toml
+
+# 缓存与生成物
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+**/htmlcov/
+**/logs/
+**/*.log
+
+# 文档、测试与发布产物不需要进镜像
+**/*.md
+**/*.zip
+**/*.tar
+**/*.tar.gz
+dist/
+release/
